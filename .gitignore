@@ -1,0 +1,17 @@
+# Environnements Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Sauvegardes et fichiers temporaires
+*_backup.py
+*_fix.py
+.jarvis_backup/
+
+# Système
+.DS_Store
+Thumbs.db
