@@ -1,0 +1,4 @@
+paho-mqtt==2.1.0
+kafka-python==2.2.15
+pandas==2.3.3
+pyarrow==26.0.1
