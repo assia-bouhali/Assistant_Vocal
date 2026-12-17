@@ -1,0 +1,234 @@
+# ---------- Blocs réutilisables (ancres YAML) ----------
+# Identifiants MinIO : lus automatiquement par Spark (S3A) et par boto3
+x-env: &env
+  AWS_ACCESS_KEY_ID: admin
+  AWS_SECRET_ACCESS_KEY: password
+  AWS_REGION: us-east-1
+  MINIO_URL: http://minio:9000
+  KAFKA_BOOTSTRAP: kafka:9092
+
+# Une seule image pour tous les services Spark : construite une fois par spark-master
+x-spark: &spark
+  image: vocal-spark:3.5.1
+  pull_policy: never
+  environment: *env
+  volumes:
+    - ./data:/opt/spark-data
+    - ./jobs:/opt/jobs
+  networks:
+    - vocal_network
+
+services:
+  kafka:
+    image: apache/kafka:4.1.1
+    container_name: vocal_kafka
+    hostname: kafka
+    ports:
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 20s
+    networks:
+      - vocal_network
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: vocal_mosquitto
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    networks:
+      - vocal_network
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: vocal_kafka_ui
+    ports:
+      - "8085:8080"   # 8080 est réservé à spark-master
+    environment:
+      KAFKA_CLUSTERS_0_NAME: vocal-assistant
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - vocal_network
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+    container_name: vocal_gateway
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: 1883
+      MQTT_TOPIC: maison/+/+/commande
+      KAFKA_HOST: kafka:9092
+      KAFKA_VALID_TOPIC: commandes_vocales
+      KAFKA_REJECTED_TOPIC: commandes_rejetees
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - vocal_network
+
+  simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile.simulator
+    container_name: vocal_simulator
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: 1883
+    volumes:
+      - ./data/processed:/app/data/processed:ro
+    depends_on:
+      mosquitto:
+        condition: service_started
+      gateway:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - vocal_network
+
+  # ================== Task2 : Data Lake ==================
+
+  # Spark Master : distribue le travail aux workers
+  spark-master:
+    <<: *spark
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    container_name: vocal_spark_master
+    hostname: spark-master
+    command: spark-class org.apache.spark.deploy.master.Master --host spark-master
+    ports:
+      - "8080:8080"      # UI Spark : http://localhost:8080
+
+  # Spark Worker : exécute les calculs
+  spark-worker:
+    <<: *spark
+    container_name: vocal_spark_worker
+    hostname: spark-worker
+    command: spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    environment:
+      <<: *env
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_MEMORY: 2g
+    depends_on: [spark-master]
+
+  # JupyterLab : on y écrit les notebooks (driver Spark)
+  jupyter:
+    <<: *spark
+    container_name: vocal_jupyter
+    hostname: jupyter
+    command: >
+      jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root
+      --ServerApp.token= --ServerApp.password=
+    working_dir: /opt/spark-notebooks
+    ports:
+      - "8888:8888"      # JupyterLab : http://localhost:8888
+      - "4040:4040"      # UI de l'application Spark du notebook
+    volumes:
+      - ./notebooks:/opt/spark-notebooks
+      - ./data:/opt/spark-data
+      - ./jobs:/opt/jobs
+    depends_on:
+      spark-worker:
+        condition: service_started
+      minio:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+
+  # MinIO : stockage objet S3 = le Data Lake (bronze / silver / gold)
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: vocal_minio
+    hostname: minio
+    user: "0:0"
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password
+    ports:
+      - "9000:9000"      # API S3 (Spark, boto3)
+      - "9001:9001"      # Console web : http://localhost:9001
+    volumes:
+      - minio_data:/data
+    networks:
+      - vocal_network
+
+  # ================== Task4 : Orchestration + tableau de bord ==================
+
+  # Airflow : enchaîne les jobs Spark (docker exec dans vocal_spark_master)
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    container_name: vocal_airflow
+    user: "0:0"                 # accès au socket Docker pour lancer les jobs
+    command: standalone
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    ports:
+      - "8081:8080"      # UI Airflow : http://localhost:8081
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on: [spark-master]
+    networks:
+      - vocal_network
+
+  # Tableau de bord Streamlit : lit Gold, ML et Streaming dans MinIO
+  dashboard:
+    build:
+      context: ./streamlit_app
+    container_name: vocal_dashboard
+    environment:
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: admin
+      MINIO_SECRET_KEY: password
+      MINIO_BUCKET: datalake-vocal
+    ports:
+      - "8501:8501"      # Dashboard : http://localhost:8501
+    depends_on: [minio]
+    networks:
+      - vocal_network
+
+volumes:
+  kafka_data:
+  mosquitto_data:
+  mosquitto_log:
+  minio_data:
+
+networks:
+  vocal_network:
+    driver: bridge
