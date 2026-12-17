@@ -144,6 +144,8 @@ Détails : `docs/3A_MLlib.md` ; résultats : `reports/3A_MLlib_resultats.md`.
 
 ## Partie 3B : Streaming temps réel (Structured Streaming)
 
+**Prérequis important :** Cette partie dépend du modèle de classification entraîné dans la Partie 3A. Avant de lancer le streaming, il faut exécuter `jobs/train_intent_classifier.py` afin de générer le modèle MLlib dans `s3a://datalake-vocal/ml/intent_model`. Le job utilise `PipelineModel.load(MODEL_PATH)` pour charger ce modèle. Si le modèle n'a pas été entraîné ou si le chemin est incorrect, le chargement échouera et le streaming ne pourra pas démarrer.
+
 Cette partie utilise Apache Spark Structured Streaming pour traiter en continu les commandes vocales provenant des topics Kafka `commandes_vocales` et `commandes_rejetees`.
 
 Quatre requêtes de streaming sont implémentées :
