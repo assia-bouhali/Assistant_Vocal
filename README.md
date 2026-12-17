@@ -142,12 +142,40 @@ TF-IDF (unigrammes + bigrammes) + régression logistique multinomiale, évaluée
 Sorties : `ml/intent_model` (modèle), `ml/predictions`, `ml/metrics/summary` et `ml/metrics/per_class`.
 Détails : `docs/3A_MLlib.md` ; résultats : `reports/3A_MLlib_resultats.md`.
 
-## Partie 3B : streaming temps réel
+## Partie 3B : Streaming temps réel (Structured Streaming)
 
-Quatre requêtes Structured Streaming depuis Kafka, écrites dans `streaming/predictions`,
-`streaming/activite_minute`, `streaming/intentions_5min` et `streaming/rejets_minute` (alerte si plus
-de 5 % de rejets). Détails : `docs/3B_Streaming.md`.
+**Prérequis important :** Cette partie dépend du modèle de classification entraîné dans la Partie 3A. Avant de lancer le streaming, il faut exécuter `jobs/train_intent_classifier.py` afin de générer le modèle MLlib dans `s3a://datalake-vocal/ml/intent_model`. Le job utilise `PipelineModel.load(MODEL_PATH)` pour charger ce modèle. Si le modèle n'a pas été entraîné ou si le chemin est incorrect, le chargement échouera et le streaming ne pourra pas démarrer.
 
+Cette partie utilise Apache Spark Structured Streaming pour traiter en continu les commandes vocales provenant des topics Kafka `commandes_vocales` et `commandes_rejetees`.
+
+Quatre requêtes de streaming sont implémentées :
+
+- **Prédictions temps réel** : traitement des commandes vocales et prédiction de leurs intentions.
+- **Activité par minute** : calcul du nombre de commandes par minute, avec répartition par langue et par appareil.
+- **Intentions sur 5 minutes** : suivi des intentions les plus fréquentes à l'aide de fenêtres temporelles glissantes.
+- **Rejets et alertes** : suivi du taux de commandes rejetées par minute, avec déclenchement d'une alerte lorsque ce taux dépasse 5 %.
+
+Les résultats sont enregistrés au format Parquet dans MinIO :
+
+| Indicateur | Chemin de sortie |
+|---|---|
+| Prédictions temps réel | `streaming/predictions` |
+| Activité par minute | `streaming/activite_minute` |
+| Intentions sur 5 minutes | `streaming/intentions_5min` |
+| Rejets et alertes | `streaming/rejets_minute` |
+
+**Fichiers de cette partie :**
+- Notebook : `notebooks/07_streaming.ipynb`
+- Job Spark : `jobs/streaming.py`
+- Documentation : `docs/3B_Streaming.md`
+
+**Lancement du job :**
+
+```bash
+docker exec -d vocal_spark_master spark-submit --conf spark.log.level=WARN /opt/jobs/streaming.py
+```
+
+Le traitement fonctionne en continu grâce à Structured Streaming et permet d'alimenter les indicateurs du tableau de bord en temps réel.
 ## Partie 4 : orchestration et tableau de bord
 
 DAGs Airflow (pipeline toutes les 15 minutes, ré-entraînement hebdomadaire, démarrage du streaming) et
