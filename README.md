@@ -1,4 +1,4 @@
-# ISSE-14 · Analyse des commandes vocales d'assistants connectés
+#  Analyse des commandes vocales d'assistants connectés
 
 Pipeline Big Data complet : des commandes vocales (jeu MASSIVE, français et arabe) sont envoyées par
 50 appareils simulés, ingérées dans Kafka, stockées dans un Data Lake (MinIO + Apache Hudi), analysées
