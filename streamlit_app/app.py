@@ -4,11 +4,11 @@ import streamlit as st
 from utils.minio_reader import read_parquet
 
 st.set_page_config(
-    page_title="ISSE-14 · Commandes vocales",
+    page_title="Analyse des commandes vocale",
     page_icon="🎙️",
     layout="wide",
 )
-st.title("ISSE-14 — Analyse des commandes vocales")
+st.title("Analyse des commandes vocales")
 st.caption("Dashboard Streamlit — Gold, Streaming (3B) et ML (3A) lus depuis MinIO")
 
 TIME_CANDIDATES = [
